@@ -15,6 +15,9 @@ func TestConstants(t *testing.T) {
 	if Audience != "burnside-saas" {
 		t.Errorf("Audience = %q", Audience)
 	}
+	if AudiencePrefix != "burnside:" {
+		t.Errorf("AudiencePrefix = %q", AudiencePrefix)
+	}
 }
 
 func sampleClaims() LicenseClaims {
@@ -98,6 +101,40 @@ func TestClaimsInterface(t *testing.T) {
 	exp, err := c.GetExpirationTime()
 	if err != nil || exp == nil {
 		t.Errorf("GetExpirationTime = %v, %v", exp, err)
+	}
+}
+
+// TestClaims_Product: product round-trips and is omitted when empty, so
+// pre-SPEC-012 tokens keep their wire shape (SPEC-012).
+func TestClaims_Product(t *testing.T) {
+	in := sampleClaims()
+	in.Product = "pg-cdc"
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("unmarshal to map: %v", err)
+	}
+	if m["product"] != "pg-cdc" {
+		t.Errorf("product in JSON = %v", m["product"])
+	}
+	var out Claims
+	if err := json.Unmarshal(b, &out); err != nil || out.Product != "pg-cdc" {
+		t.Errorf("round-trip product = %q, %v", out.Product, err)
+	}
+
+	b, err = json.Marshal(sampleClaims())
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	m = map[string]any{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("unmarshal to map: %v", err)
+	}
+	if _, ok := m["product"]; ok {
+		t.Errorf("empty product must be omitted, got keys %v", keys(m))
 	}
 }
 

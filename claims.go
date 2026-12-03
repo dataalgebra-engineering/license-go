@@ -12,6 +12,12 @@ const (
 	// Audience is the audience every Burnside license token carries
 	// (SPEC-001). The default Verifier pins it.
 	Audience = "burnside-saas"
+
+	// AudiencePrefix prefixes a product name to form that product's audience,
+	// e.g. "burnside:pg-cdc" (SPEC-011, SPEC-012). A token carries exactly one
+	// AudiencePrefix entry, equal to AudiencePrefix + its product claim.
+	// WithProduct pins it.
+	AudiencePrefix = "burnside:"
 )
 
 // Channel identifies the sales channel a license originated from. It is
@@ -46,6 +52,11 @@ const (
 type Claims struct {
 	Plan    Plan    `json:"plan"`
 	Channel Channel `json:"channel"`
+
+	// Product names the product the token is for (SPEC-012), e.g. "pg-cdc".
+	// Tokens issued before SPEC-012 carry none. The default Verifier ignores
+	// it; WithProduct requires it.
+	Product string `json:"product,omitempty"`
 
 	jwt.RegisteredClaims
 }
