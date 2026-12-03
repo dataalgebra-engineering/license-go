@@ -91,6 +91,38 @@ if errors.As(err, &mm) {
 A token with an empty or absent `iss` is rejected as a missing required claim
 (`jwt.ErrTokenRequiredClaimMissing`), not as an `IssuerMismatchError`.
 
+## Product pin: `WithProduct` (SPEC-012)
+
+Tokens name the product they are for in a `product` claim (`Claims.Product`) and
+carry the matching audience `burnside:<product>` (`license.AudiencePrefix + product`).
+pg-cdc tokens carry `aud = ["burnside-saas", "burnside:pg-cdc"]`, `product = "pg-cdc"`.
+
+**The default Verifier is the pg-cdc legacy verifier.** It requires
+`aud ∋ burnside-saas` and ignores `product`. It is kept unchanged for deployed
+pg-cdc clients. **Every new product must verify with `WithProduct`**:
+
+```go
+verifier, err := license.NewVerifier(jwks, myCustomerID, license.WithProduct("kafka-sink"))
+// non-prod: add license.WithIssuer(stagingIssuer); option order does not matter.
+```
+
+Under `WithProduct(p)` a token is accepted only if **both** hold:
+
+- `aud` contains `burnside:<p>` (the `burnside-saas` audience is then not required;
+  the audience check itself is never dropped), and
+- `product == p`.
+
+So a token for another product is rejected, a token whose `aud` and `product`
+disagree is rejected, and a token with no `product` (issued before SPEC-012) is
+rejected. All the other pins (`alg`, `iss`, `exp`, `iat`, `sub`) still apply.
+
+`p` must satisfy `license.ValidProduct` (`^[a-z0-9][a-z0-9-]*$`, at most 64
+characters; the one product-name grammar). An invalid `WithProduct` anywhere in
+the option list makes `NewVerifier` return an error, even if a valid one follows.
+
+Product isolation is a claim check under one signing key per environment, not a
+cryptographic boundary.
+
 ## JWKS caching & fail-open (v0.2.0+)
 
 The `JWKSClient` serves a fresh cached key, refreshes on an unknown `kid` or when
@@ -102,7 +134,8 @@ a refresh fails it keeps serving the cached key — but only up to `failOpenTTL`
 ## What the verifier enforces
 
 `alg=ES256` (rejects `none`/HS256 alg-confusion), `iss` (exact; default
-`license.Issuer`, or `WithIssuer`), `aud`, `exp` (60s default leeway), rejects
-future `iat`, and pins `sub` to your `customer_id`.
+`license.Issuer`, or `WithIssuer`), `aud` (`burnside-saas` by default, pg-cdc
+legacy; `burnside:<p>` plus `product == p` under `WithProduct`), `exp` (60s
+default leeway), rejects future `iat`, and pins `sub` to your `customer_id`.
 
 See the workspace integration guide for the full refresh/online flow.

@@ -9,4 +9,10 @@
 //   - TICKET-007  Verifier (alg pin, exp/iss/aud + required sub pin)
 //   - TICKET-065  WithIssuer (per-environment iss pin, ADR-0001) and
 //     IssuerMismatchError (SPEC-012)
+//   - TICKET-066  Claims.Product, AudiencePrefix, ValidProduct and WithProduct
+//     (SPEC-012)
+//
+// The default Verifier is the pg-cdc legacy verifier: it requires
+// aud ∋ "burnside-saas" and ignores the product claim. New products must use
+// WithProduct.
 package license

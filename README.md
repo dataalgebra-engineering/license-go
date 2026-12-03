@@ -25,6 +25,13 @@ import `aws-sdk-go-v2`.
   makes `NewVerifier` fail (it would otherwise disable the `iss` check). On a
   mismatch `Verify` returns a wrapped `*IssuerMismatchError{Expected, Got}`
   (`errors.Is(err, jwt.ErrTokenInvalidIssuer)`), only after the signature verified.
+- The default Verifier is the **pg-cdc legacy** verifier: it requires
+  `aud ∋ burnside-saas` and ignores the `product` claim. **New products must use
+  `WithProduct(<name>)`**, which requires `aud ∋ burnside:<name>` (`AudiencePrefix`)
+  **and** `product == <name>`; it replaces the audience value but never drops the
+  audience check. A token with no `product` (issued before SPEC-012) is rejected
+  under `WithProduct`. An invalid name (see `ValidProduct`:
+  `^[a-z0-9][a-z0-9-]*$`, at most 64 characters) makes `NewVerifier` fail.
 - JWKS fail-open is **bounded** (`WithFailOpenTTL`, default 24h since last
   successful fetch), then fails closed; tokens still fail closed at `exp`.
 

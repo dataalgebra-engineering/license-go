@@ -21,16 +21,24 @@ type keySource interface {
 
 // Verifier validates Burnside license tokens **offline**. It pins:
 //   - alg = ES256 (rejects "none" and alg-confusion);
-//   - iss = Issuer (or the value given to WithIssuer), aud = Audience;
+//   - iss = Issuer (or the value given to WithIssuer);
+//   - aud ∋ Audience, or, under WithProduct(p), aud ∋ AudiencePrefix+p and
+//     product == p;
 //   - exp present (with leeway), iat not implausibly future;
 //   - sub = the deployment's own customer_id (REQUIRED) — so a token minted for
 //     one customer cannot be replayed in another.
+//
+// The default Verifier (no WithProduct) is the pg-cdc legacy verifier: it
+// accepts aud ∋ "burnside-saas" and ignores the product claim. New products
+// must use WithProduct (SPEC-012 SR-7).
 type Verifier struct {
 	keys        keySource
 	expectedSub string
 	leeway      time.Duration
 	issuer      string
-	optErr      error // first invalid option value; sticky so a later option cannot mask it
+	product     string // "" = default (pg-cdc legacy) Verifier
+	audience    string // expected aud value handed to the parser; never ""
+	optErr      error  // first invalid option value; sticky so a later option cannot mask it
 	parser      *jwt.Parser
 }
 
@@ -61,6 +69,29 @@ func WithIssuer(issuer string) VerifierOption {
 	}
 }
 
+// WithProduct pins the Verifier to product p: a token is accepted only if its
+// aud contains AudiencePrefix+p (e.g. "burnside:pg-cdc") and its product claim
+// equals p. It replaces the expected audience value (Audience, "burnside-saas"
+// is then not required) but never removes the audience check (SPEC-012 SR-1).
+// A token with no product claim (issued before SPEC-012) is rejected (D5).
+//
+// Every product other than pg-cdc must verify with WithProduct; the default
+// Verifier is the pg-cdc legacy verifier (SR-7).
+//
+// A p that fails ValidProduct makes NewVerifier return an error, even if a
+// valid WithProduct follows it in the option list.
+func WithProduct(p string) VerifierOption {
+	return func(v *Verifier) {
+		if !ValidProduct(p) {
+			if v.optErr == nil {
+				v.optErr = fmt.Errorf("license: WithProduct: invalid product name %q (want ^[a-z0-9][a-z0-9-]*$, at most %d characters)", p, maxProductLen)
+			}
+			return
+		}
+		v.product = p
+	}
+}
+
 // IssuerMismatchError reports that a token's iss claim differs from the
 // issuer the Verifier pins. Verify returns it (wrapped) only after the token's
 // signature has verified, so Got comes from a validly-signed token; it is
@@ -83,7 +114,7 @@ func (e *IssuerMismatchError) Is(target error) bool { return target == jwt.ErrTo
 // required argument means tenancy pinning cannot be silently skipped.
 //
 // Options are validated after all of them have run; an invalid option value
-// (see WithIssuer) is an error.
+// (see WithIssuer, WithProduct) is an error.
 func NewVerifier(keys keySource, expectedSub string, opts ...VerifierOption) (*Verifier, error) {
 	if keys == nil {
 		return nil, errors.New("license: nil key source")
@@ -102,10 +133,15 @@ func NewVerifier(keys keySource, expectedSub string, opts ...VerifierOption) (*V
 	if v.issuer == "" {
 		return nil, errors.New("license: expected issuer is empty")
 	}
+	// WithProduct replaces the audience value; the audience check stays (SR-1).
+	v.audience = Audience
+	if v.product != "" {
+		v.audience = AudiencePrefix + v.product
+	}
 	v.parser = jwt.NewParser(
 		jwt.WithValidMethods([]string{"ES256"}),
 		jwt.WithIssuer(v.issuer),
-		jwt.WithAudience(Audience),
+		jwt.WithAudience(v.audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithLeeway(v.leeway),
 	)
@@ -132,6 +168,11 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (*LicenseClai
 				&IssuerMismatchError{Expected: v.issuer, Got: claims.Issuer}, err)
 		}
 		return nil, fmt.Errorf("license: verify: %w", err)
+	}
+
+	// Product pin (WithProduct only): aud already matched AudiencePrefix+product.
+	if v.product != "" && claims.Product != v.product {
+		return nil, fmt.Errorf("license: token product %q does not match expected product %q", claims.Product, v.product)
 	}
 
 	// Tenancy pin: sub must equal this deployment's customer_id.
