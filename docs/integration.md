@@ -51,6 +51,46 @@ if err != nil {
 }
 ```
 
+## Issuer per environment (SPEC-012, ADR-0001)
+
+Every environment that issues tokens has its own `iss`. The Verifier compares
+`iss` exactly (no case folding, no trailing-slash equivalence):
+
+| Environment | `iss` | Verifier |
+|---|---|---|
+| Production | `https://license.burnsideproject.ai` (`license.Issuer`, immutable) | default, no option |
+| Staging | `https://license-staging.burnsideproject.ai` | `license.WithIssuer("https://license-staging.burnsideproject.ai")` |
+
+```go
+// staging / test only; never set an issuer for prod.
+verifier, err := license.NewVerifier(jwks, myCustomerID, license.WithIssuer(stagingIssuer))
+```
+
+- `jwks_url` and issuer are **one pair**: the trust anchor is the configured
+  JWKS URL, never the token's `iss`. Never fetch keys from `iss` or merge key
+  sets across environments.
+- `WithIssuer("")` or a value with leading/trailing whitespace makes
+  `NewVerifier` return an error, wherever it appears in the option list. Treat
+  an empty config value as "unset" and pass no option.
+- `WithIssuer` does not require `https` (a self-hosted keyserver may be `http://`).
+- A production Verifier rejects staging tokens even if its key source holds the
+  staging key.
+
+On a mismatch, `Verify` returns an error wrapping `*license.IssuerMismatchError`
+(only after the signature verified), so you can log both values:
+
+```go
+var mm *license.IssuerMismatchError
+if errors.As(err, &mm) {
+    // errors.Is(err, jwt.ErrTokenInvalidIssuer) is also true.
+    // mm.Got is token-controlled: bound its length before logging.
+    log.Warn("license issuer mismatch", "expected", mm.Expected, "got", mm.Got)
+}
+```
+
+A token with an empty or absent `iss` is rejected as a missing required claim
+(`jwt.ErrTokenRequiredClaimMissing`), not as an `IssuerMismatchError`.
+
 ## JWKS caching & fail-open (v0.2.0+)
 
 The `JWKSClient` serves a fresh cached key, refreshes on an unknown `kid` or when
@@ -61,7 +101,8 @@ a refresh fails it keeps serving the cached key — but only up to `failOpenTTL`
 
 ## What the verifier enforces
 
-`alg=ES256` (rejects `none`/HS256 alg-confusion), `iss`, `aud`, `exp` (60s default
-leeway), rejects future `iat`, and pins `sub` to your `customer_id`.
+`alg=ES256` (rejects `none`/HS256 alg-confusion), `iss` (exact; default
+`license.Issuer`, or `WithIssuer`), `aud`, `exp` (60s default leeway), rejects
+future `iat`, and pins `sub` to your `customer_id`.
 
 See the workspace integration guide for the full refresh/online flow.

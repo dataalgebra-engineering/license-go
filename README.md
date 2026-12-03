@@ -18,6 +18,13 @@ import `aws-sdk-go-v2`.
 - Pin `alg=ES256` (reject `none`/alg-confusion).
 - Require `exp` (~60s leeway); reject far-future `iat`.
 - Validate `iss`, `aud=burnside-saas`, and a **required** deployment-pinned `sub`.
+- `iss` is compared exactly. The default is `license.Issuer`
+  (`https://license.burnsideproject.ai`, the production issuer, immutable per
+  ADR-0001). Staging/test clients pin their environment with `WithIssuer(...)`,
+  paired with that environment's JWKS URL; an empty or whitespace-padded value
+  makes `NewVerifier` fail (it would otherwise disable the `iss` check). On a
+  mismatch `Verify` returns a wrapped `*IssuerMismatchError{Expected, Got}`
+  (`errors.Is(err, jwt.ErrTokenInvalidIssuer)`), only after the signature verified.
 - JWKS fail-open is **bounded** (`WithFailOpenTTL`, default 24h since last
   successful fetch), then fails closed; tokens still fail closed at `exp`.
 

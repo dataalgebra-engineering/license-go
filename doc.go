@@ -7,4 +7,6 @@
 //   - TICKET-005  claims (LicenseClaims, plan codes, iss/aud constants)
 //   - TICKET-006  JWKS client (cache, rotation, fail-open)
 //   - TICKET-007  Verifier (alg pin, exp/iss/aud + required sub pin)
+//   - TICKET-065  WithIssuer (per-environment iss pin, ADR-0001) and
+//     IssuerMismatchError (SPEC-012)
 package license
