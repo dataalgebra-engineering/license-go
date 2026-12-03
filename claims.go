@@ -2,10 +2,15 @@ package license
 
 import "github.com/golang-jwt/jwt/v5"
 
-// Issuer and Audience are the fixed identity values for every Burnside
-// license token (SPEC-001). The verifier pins both.
 const (
-	Issuer   = "https://license.burnsideproject.ai"
+	// Issuer is the production issuer and the Verifier default; immutable
+	// (ADR-0001). Each environment that issues tokens has its own issuer;
+	// staging and test clients pin theirs with WithIssuer. This value never
+	// changes, even if the production API hostname moves.
+	Issuer = "https://license.burnsideproject.ai"
+
+	// Audience is the audience every Burnside license token carries
+	// (SPEC-001). The default Verifier pins it.
 	Audience = "burnside-saas"
 )
 

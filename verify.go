@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -20,7 +21,7 @@ type keySource interface {
 
 // Verifier validates Burnside license tokens **offline**. It pins:
 //   - alg = ES256 (rejects "none" and alg-confusion);
-//   - iss = Issuer, aud = Audience;
+//   - iss = Issuer (or the value given to WithIssuer), aud = Audience;
 //   - exp present (with leeway), iat not implausibly future;
 //   - sub = the deployment's own customer_id (REQUIRED) — so a token minted for
 //     one customer cannot be replayed in another.
@@ -28,6 +29,8 @@ type Verifier struct {
 	keys        keySource
 	expectedSub string
 	leeway      time.Duration
+	issuer      string
+	optErr      error // first invalid option value; sticky so a later option cannot mask it
 	parser      *jwt.Parser
 }
 
@@ -37,9 +40,50 @@ type VerifierOption func(*Verifier)
 // WithVerifyLeeway overrides the clock-skew leeway (default 60s).
 func WithVerifyLeeway(d time.Duration) VerifierOption { return func(v *Verifier) { v.leeway = d } }
 
+// WithIssuer pins the expected iss claim to issuer instead of the default,
+// Issuer (production). It is for staging and test clients and must be paired
+// with that environment's JWKS URL (ADR-0001). The comparison is exact: no
+// case folding, no trailing-slash equivalence, and no scheme requirement (a
+// self-hosted keyserver may serve http://).
+//
+// An empty or whitespace-padded value makes NewVerifier return an error, even
+// if a valid WithIssuer follows it in the option list: an empty expected
+// issuer would disable the iss check entirely (SPEC-012 SR-1).
+func WithIssuer(issuer string) VerifierOption {
+	return func(v *Verifier) {
+		if issuer == "" || strings.TrimSpace(issuer) != issuer {
+			if v.optErr == nil {
+				v.optErr = fmt.Errorf("license: WithIssuer: issuer %q must be non-empty with no leading or trailing whitespace", issuer)
+			}
+			return
+		}
+		v.issuer = issuer
+	}
+}
+
+// IssuerMismatchError reports that a token's iss claim differs from the
+// issuer the Verifier pins. Verify returns it (wrapped) only after the token's
+// signature has verified, so Got comes from a validly-signed token; it is
+// returned as-is and callers that log it should bound its length.
+// errors.Is(err, jwt.ErrTokenInvalidIssuer) is true for it.
+type IssuerMismatchError struct {
+	Expected string // issuer the Verifier pins
+	Got      string // iss claim of the token
+}
+
+func (e *IssuerMismatchError) Error() string {
+	return fmt.Sprintf("token issuer %q does not match expected issuer %q", e.Got, e.Expected)
+}
+
+// Is reports whether target is jwt.ErrTokenInvalidIssuer.
+func (e *IssuerMismatchError) Is(target error) bool { return target == jwt.ErrTokenInvalidIssuer }
+
 // NewVerifier builds a Verifier. expectedSub is REQUIRED: it is the deployment's
 // own customer_id, and verification fails for any other subject. Making it a
 // required argument means tenancy pinning cannot be silently skipped.
+//
+// Options are validated after all of them have run; an invalid option value
+// (see WithIssuer) is an error.
 func NewVerifier(keys keySource, expectedSub string, opts ...VerifierOption) (*Verifier, error) {
 	if keys == nil {
 		return nil, errors.New("license: nil key source")
@@ -47,13 +91,20 @@ func NewVerifier(keys keySource, expectedSub string, opts ...VerifierOption) (*V
 	if expectedSub == "" {
 		return nil, errors.New("license: expectedSub is required (pin the deployment's customer_id)")
 	}
-	v := &Verifier{keys: keys, expectedSub: expectedSub, leeway: DefaultLeeway}
+	v := &Verifier{keys: keys, expectedSub: expectedSub, leeway: DefaultLeeway, issuer: Issuer}
 	for _, o := range opts {
 		o(v)
 	}
+	if v.optErr != nil {
+		return nil, v.optErr
+	}
+	// golang-jwt skips the iss check when the expected issuer is "" (SR-1).
+	if v.issuer == "" {
+		return nil, errors.New("license: expected issuer is empty")
+	}
 	v.parser = jwt.NewParser(
 		jwt.WithValidMethods([]string{"ES256"}),
-		jwt.WithIssuer(Issuer),
+		jwt.WithIssuer(v.issuer),
 		jwt.WithAudience(Audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithLeeway(v.leeway),
@@ -74,6 +125,12 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (*LicenseClai
 	}
 
 	if _, err := v.parser.ParseWithClaims(tokenString, claims, keyFunc); err != nil {
+		// golang-jwt validates claims only after the signature verified, so an
+		// issuer error means claims.Issuer came from a validly-signed token.
+		if errors.Is(err, jwt.ErrTokenInvalidIssuer) {
+			return nil, fmt.Errorf("license: verify: %w: %w",
+				&IssuerMismatchError{Expected: v.issuer, Got: claims.Issuer}, err)
+		}
 		return nil, fmt.Errorf("license: verify: %w", err)
 	}
 
