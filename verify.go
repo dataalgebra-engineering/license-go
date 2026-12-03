@@ -36,9 +36,10 @@ type Verifier struct {
 	expectedSub string
 	leeway      time.Duration
 	issuer      string
-	product     string // "" = default (pg-cdc legacy) Verifier
-	audience    string // expected aud value handed to the parser; never ""
-	optErr      error  // first invalid option value; sticky so a later option cannot mask it
+	product     string           // "" = default (pg-cdc legacy) Verifier
+	audience    string           // expected aud value handed to the parser; never ""
+	optErr      error            // first invalid option value; sticky so a later option cannot mask it
+	now         func() time.Time // test-only clock (withClock); nil = time.Now
 	parser      *jwt.Parser
 }
 
@@ -47,6 +48,13 @@ type VerifierOption func(*Verifier)
 
 // WithVerifyLeeway overrides the clock-skew leeway (default 60s).
 func WithVerifyLeeway(d time.Duration) VerifierOption { return func(v *Verifier) { v.leeway = d } }
+
+// withClock sets the clock used for the exp, nbf and iat checks. It is
+// deliberately unexported: the package's own tests use it to verify the
+// committed test vectors at their verify_at time. An exported time override
+// would be an "accept expired tokens" switch for any importer (SPEC-012 SR-4,
+// SR-5), so none exists.
+func withClock(now func() time.Time) VerifierOption { return func(v *Verifier) { v.now = now } }
 
 // WithIssuer pins the expected iss claim to issuer instead of the default,
 // Issuer (production). It is for staging and test clients and must be paired
@@ -138,12 +146,16 @@ func NewVerifier(keys keySource, expectedSub string, opts ...VerifierOption) (*V
 	if v.product != "" {
 		v.audience = AudiencePrefix + v.product
 	}
+	if v.now == nil {
+		v.now = time.Now
+	}
 	v.parser = jwt.NewParser(
 		jwt.WithValidMethods([]string{"ES256"}),
 		jwt.WithIssuer(v.issuer),
 		jwt.WithAudience(v.audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithLeeway(v.leeway),
+		jwt.WithTimeFunc(v.now),
 	)
 	return v, nil
 }
@@ -181,7 +193,7 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (*LicenseClai
 	}
 
 	// Reject implausibly future-dated tokens (iat) beyond the leeway window.
-	if iat := claims.IssuedAt; iat != nil && iat.Time.After(time.Now().Add(v.leeway)) {
+	if iat := claims.IssuedAt; iat != nil && iat.Time.After(v.now().Add(v.leeway)) {
 		return nil, errors.New("license: token issued in the future")
 	}
 

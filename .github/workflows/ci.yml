@@ -15,3 +15,30 @@ jobs:
         uses: golangci/golangci-lint-action@v6
       - run: go test ./... -race -coverprofile=coverage.txt
       - run: go build ./...
+      # SPEC-012 SR-5: vector kids start with test- (never thumbprints), the
+      # JWKS holds public members only, subjects are cust_test_.
+      - name: vector kid check
+        run: go run ./internal/vectorcheck testdata/vectors/vectors.json
+      # SR-5: no PEM private key anywhere (pattern bracketed so it does not match this file).
+      - name: no private key
+        run: |
+          if grep -rn --exclude-dir=.git 'PRIVATE[ ]KEY' .; then
+            echo "::error::PEM private key marker found"; exit 1
+          fi
+  # SR-5 / TP-13: secret scan of the full history on every PR and push to main.
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks v8.30.1 (pinned by digest)
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            detect --source /repo --config /repo/.gitleaks.toml --no-banner --redact -v 2>&1 | tee gitleaks.log
+          # gitleaks exits 0 when it cannot read the git history; never pass a scan of nothing.
+          if grep -qE '[^0-9]0 commits scanned' gitleaks.log; then
+            echo "::error::gitleaks scanned no commits"; exit 1
+          fi
