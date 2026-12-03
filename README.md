@@ -35,6 +35,15 @@ import `aws-sdk-go-v2`.
 - JWKS fail-open is **bounded** (`WithFailOpenTTL`, default 24h since last
   successful fetch), then fails closed; tokens still fail closed at `exp`.
 
+## Test vectors for non-Go clients
+`testdata/vectors/vectors.json` holds signed tokens and the expected result for
+each (`{warning, verify_at, jwks, cases[{name, token, sub, options{issuer, product}, expect, reason}]}`).
+Verify every case at `verify_at` (inject it as your clock; the tokens are
+expired on the wall clock); `reason` is a Go error substring you may ignore.
+**Test vectors only — never trust this JWKS:** its keys are ephemeral, their
+private halves were never stored, and every kid starts with `test-`. Details in
+[`docs/integration.md`](docs/integration.md#test-vectors-for-non-go-clients-spec-012).
+
 ## Docs
 - [`docs/integration.md`](docs/integration.md) — consumer integration guide.
 - [`docs/runbooks/release.md`](docs/runbooks/release.md) — cutting a new version.

@@ -1,0 +1,13 @@
+# gitleaks configuration (SPEC-012 TICKET-067, SR-5). Default rules, plus one
+# narrow allowlist: the committed test vectors are JWTs by design. They are
+# signed by ephemeral keys whose private halves were never written anywhere,
+# carry test- kids and cust_test_ subjects, and are checked by
+# internal/vectorcheck. Only the "jwt" rule is allowed, and only for that file;
+# every other rule (private keys, API keys, ...) still applies to it.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "license-go test vectors (ephemeral keys, test- kids; never trust this JWKS)"
+targetRules = ["jwt"]
+paths = ['''^testdata/vectors/vectors\.json$''']

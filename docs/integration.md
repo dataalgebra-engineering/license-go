@@ -123,6 +123,73 @@ the option list makes `NewVerifier` return an error, even if a valid one follows
 Product isolation is a claim check under one signing key per environment, not a
 cryptographic boundary.
 
+## Test vectors for non-Go clients (SPEC-012)
+
+A verifier written in another language can prove it implements the issuer and
+product contract against `testdata/vectors/vectors.json` (in this module, so it
+ships with every tag).
+
+> **Warning: test vectors only — never trust this JWKS.** The file's top-level
+> `warning` says so. Its keys are throwaway: they were generated in memory for
+> one run, their private halves were never written anywhere, and every kid starts
+> with `test-`. Never put this JWKS (or any `test-` kid) in a key source, sample
+> config or harness that verifies real tokens.
+
+Format:
+
+```json
+{
+  "warning": "test vectors only — never trust this JWKS",
+  "verify_at": 1796338491,
+  "jwks": { "keys": [ { "kid": "test-prod-1", ... }, { "kid": "test-staging-1", ... } ] },
+  "cases": [
+    {
+      "name": "issuer/default/staging-token",
+      "token": "eyJ...",
+      "sub": "cust_test_vectors",
+      "options": { "issuer": "", "product": "" },
+      "expect": "reject",
+      "reason": "token has invalid issuer"
+    }
+  ]
+}
+```
+
+- `verify_at` (Unix seconds): verify **every** case as if the current time were
+  `verify_at` (for `exp`, `nbf` and the future-`iat` check, with the usual 60 s
+  leeway). The tokens have a realistic 72 h TTL, so on the wall clock the accept
+  cases have long expired; your test must inject `verify_at` as its clock. The Go
+  suite does this through an unexported hook; license-go has no exported time
+  override.
+- `jwks`: one JWKS holding both keys (`test-prod-1` signs production-issuer
+  tokens, `test-staging-1` staging-issuer tokens), so "the verifier trusts both
+  keys" is the case under test. Public members only (no `d`, `p`, `q`).
+- Per case, build a verifier pinned to `sub` (the deployment's `customer_id`)
+  with `options`: `issuer` `""` means the default production issuer
+  (`https://license.burnsideproject.ai`), otherwise the equivalent of
+  `WithIssuer(issuer)`; `product` `""` means the default (pg-cdc legacy) Verifier,
+  otherwise `WithProduct(product)`. Then verify `token` and compare with `expect`
+  (`accept` or `reject`).
+- `reason` (reject cases only) is a substring of the Go error text. Non-Go
+  clients can ignore it; only `expect` is the contract. An empty or absent `iss`
+  is a missing required claim (`token is missing required claim`); any other
+  wrong `iss`, including near-misses such as a trailing `/`, an upper-case host,
+  `http://` or a trailing `.`, is `token has invalid issuer`. Compare `iss`
+  exactly; do not normalise it.
+- Cases cover: issuer per environment, arbitrary/empty/absent `iss` under every
+  option set, the four canonicalisation rejects, `WithProduct` accept and reject
+  (other product, `aud`/`product` mismatch both ways, missing `product`,
+  `burnside-saas`-only `aud`), the default Verifier ignoring `product`, a token
+  with two `burnside:*` audiences (accepted only under `WithProduct` of its own
+  `product`; on the default Verifier accepted iff `aud` contains `burnside-saas`),
+  expired, and `alg=none`.
+
+Maintainers regenerate the file with `make vectors` (`go run ./internal/vectorgen`);
+every run makes new keys and a new `verify_at`. CI runs
+`go run ./internal/vectorcheck testdata/vectors/vectors.json` (fails on any kid
+without `test-`, a thumbprint-shaped kid, a non-public JWKS member, or a
+subject without `cust_test_`) and gitleaks on every PR.
+
 ## JWKS caching & fail-open (v0.2.0+)
 
 The `JWKSClient` serves a fresh cached key, refreshes on an unknown `kid` or when
