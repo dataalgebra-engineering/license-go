@@ -205,6 +205,15 @@ Format:
       "options": { "issuer": "", "product": "" },
       "expect": "reject",
       "reason": "token has invalid issuer"
+    },
+    {
+      "name": "ent/pg-cdc/present",
+      "token": "eyJ...",
+      "sub": "cust_test_vectors",
+      "options": { "issuer": "", "product": "pg-cdc" },
+      "expect": "accept",
+      "reason": "",
+      "ent_expect": { "ok": true, "limits": { "max_slots": 4, "max_tables": 200 }, "features": [ "snapshot", "ddl_capture" ] }
     }
   ]
 }
@@ -238,12 +247,29 @@ Format:
   with two `burnside:*` audiences (accepted only under `WithProduct` of its own
   `product`; on the default Verifier accepted iff `aud` contains `burnside-saas`),
   expired, and `alg=none`.
+- `ent_expect` (optional, SPEC-013; present only on the `ent/…` cases): the
+  expected result of decoding the verified token's `ent` claim (Go:
+  `Claims.Entitlements()`, see [Plan entitlements](#plan-entitlements-ent-spec-013)).
+  `{"ok": true, "limits": {...}, "features": [...]}` means `ent` is a valid
+  object with these members (an omitted member is absent or empty);
+  `{"ok": false}` means `ent` is absent or `null`; `{"ok": false, "error": true}`
+  means `ent` is malformed and your accessor must report an error. Every case
+  with `ent_expect` has `expect: accept`: `ent` never affects verification.
+  Consumers that predate the member can ignore it; the other cases are unchanged.
+- `ent` cases (all `WithProduct("pg-cdc")`): `present`, `absent`, `null`,
+  `empty-object` (`{}`, what the issuer sends for today's pg-cdc plans),
+  `unknown-top-level-key` (ignored), and the malformed `limits-wrong-type`
+  (`limits` an array), `features-wrong-type` (`features` a string),
+  `limit-negative` (`-1`), `limit-non-integer` (`1.5`) and `limit-2pow53`
+  (`9007199254740992`, one above the 2^53−1 cap). The `ent` JSON in each token is
+  exactly as listed in `internal/vectorgen`.
 
 Maintainers regenerate the file with `make vectors` (`go run ./internal/vectorgen`);
 every run makes new keys and a new `verify_at`. CI runs
 `go run ./internal/vectorcheck testdata/vectors/vectors.json` (fails on any kid
-without `test-`, a thumbprint-shaped kid, a non-public JWKS member, or a
-subject without `cust_test_`) and gitleaks on every PR.
+without `test-`, a thumbprint-shaped kid, a non-public JWKS member, a
+subject without `cust_test_`, or an `ent_expect` that the Go accessor does not
+produce) and gitleaks on every PR.
 
 ## JWKS caching & fail-open (v0.2.0+)
 
