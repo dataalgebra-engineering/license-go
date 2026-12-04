@@ -292,6 +292,43 @@ func (g *gen) build() error {
 	}
 	g.addToken("alg/default/none", noneTok, def, rAlgNone)
 
+	// ent claim (SPEC-013 TICKET-091, SR-10, D12): every token verifies (ent is
+	// never an access decision); ent_expect is the accessor result. ent values
+	// are written verbatim, so the token carries exactly these JSON bytes.
+	ok := func(limits map[string]int64, features ...string) *vectors.EntExpect {
+		return &vectors.EntExpect{OK: true, Limits: limits, Features: features}
+	}
+	malformed := &vectors.EntExpect{Error: true}
+	for _, e := range []struct {
+		name   string
+		ent    string // "" = no ent claim
+		expect *vectors.EntExpect
+	}{
+		{"present", `{"limits":{"max_slots":4,"max_tables":200},"features":["snapshot","ddl_capture"]}`,
+			ok(map[string]int64{"max_slots": 4, "max_tables": 200}, "snapshot", "ddl_capture")},
+		{"absent", "", &vectors.EntExpect{}},
+		{"null", `null`, &vectors.EntExpect{}},
+		{"empty-object", `{}`, ok(nil)}, // what amk issues for today's pg-cdc plans
+		{"unknown-top-level-key", `{"limits":{"max_slots":4},"x_future":{"a":1}}`, ok(map[string]int64{"max_slots": 4})},
+		{"limits-wrong-type", `{"limits":[4]}`, malformed},
+		{"features-wrong-type", `{"features":"snapshot"}`, malformed},
+		{"limit-negative", `{"limits":{"max_slots":-1}}`, malformed},
+		{"limit-non-integer", `{"limits":{"max_slots":1.5}}`, malformed},
+		{"limit-2pow53", `{"limits":{"max_slots":9007199254740992}}`, malformed}, // one above the 2^53-1 cap
+	} {
+		c := g.claims(prodIss, pgcdcAud, pgcdc)
+		if e.ent != "" {
+			c["ent"] = json.RawMessage(e.ent)
+		}
+		name := "ent/pg-cdc/" + e.name
+		tok, err := g.sign(g.prod, c)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		g.addToken(name, tok, pg, "")
+		g.cases[len(g.cases)-1].EntExpect = e.expect
+	}
+
 	if len(errs) > 0 {
 		return errs[0]
 	}

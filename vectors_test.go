@@ -21,7 +21,8 @@ import (
 )
 
 // SPEC-012 TICKET-067: committed test vectors for non-Go clients
-// (TP-10..TP-12, SR-5). Regenerate with `go run ./internal/vectorgen`.
+// (TP-10..TP-12, SR-5). SPEC-013 TICKET-091 adds the ent cases and their
+// ent_expect (TP-10, SR-10). Regenerate with `go run ./internal/vectorgen`.
 
 const vectorFile = "testdata/vectors/vectors.json"
 
@@ -105,6 +106,12 @@ func TestVectors_VerifyAtVerifyAt(t *testing.T) {
 					}
 					if c.Options.Product != "" && claims.Product != c.Options.Product {
 						t.Errorf("order %d: product = %q, want %q", i, claims.Product, c.Options.Product)
+					}
+					if c.EntExpect != nil {
+						e, ok, err := claims.Entitlements()
+						if err := c.EntExpect.Match(e.Limits, e.Features, ok, err); err != nil {
+							t.Errorf("order %d: %v", i, err)
+						}
 					}
 				case vectors.Reject:
 					if err == nil {
@@ -195,12 +202,67 @@ func TestVectors_Coverage(t *testing.T) {
 			want["canonical/"+env+"/"+v] = vectors.Reject
 		}
 	}
+	// SPEC-013 TICKET-091 (TP-10): every ent case verifies (SR-10) and has an
+	// ent_expect; the set of ent cases is exactly this one.
+	entWant := map[string]string{ // "ok", "absent" or "error"
+		"present":               "ok",
+		"absent":                "absent",
+		"null":                  "absent",
+		"empty-object":          "ok",
+		"unknown-top-level-key": "ok",
+		"limits-wrong-type":     "error",
+		"features-wrong-type":   "error",
+		"limit-negative":        "error",
+		"limit-non-integer":     "error",
+		"limit-2pow53":          "error",
+	}
+	entGot := map[string]bool{}
+	for _, c := range f.Cases {
+		if c.EntExpect == nil {
+			if strings.HasPrefix(c.Name, "ent/") {
+				t.Errorf("case %q: no ent_expect", c.Name)
+			}
+			continue
+		}
+		short := strings.TrimPrefix(c.Name, "ent/pg-cdc/")
+		kind, known := entWant[short]
+		if !known || short == c.Name {
+			t.Errorf("unexpected ent case %q", c.Name)
+			continue
+		}
+		entGot[short] = true
+		want[c.Name] = vectors.Accept
+		gotKind := "absent"
+		if c.EntExpect.Error {
+			gotKind = "error"
+		} else if c.EntExpect.OK {
+			gotKind = "ok"
+		}
+		if gotKind != kind {
+			t.Errorf("case %q: ent_expect is %q, want %q", c.Name, gotKind, kind)
+		}
+	}
+	for short := range entWant {
+		if !entGot[short] {
+			t.Errorf("missing ent case %q", "ent/pg-cdc/"+short)
+		}
+	}
+
 	for name, expect := range want {
 		if g, ok := got[name]; !ok {
 			t.Errorf("missing case %q", name)
 		} else if g != expect {
 			t.Errorf("case %q: expect = %q, want %q", name, g, expect)
 		}
+	}
+	// The case-name set is complete: no case outside the list (TP-10).
+	for name := range got {
+		if _, ok := want[name]; !ok {
+			t.Errorf("unexpected case %q", name)
+		}
+	}
+	if len(f.Cases) != len(got) {
+		t.Errorf("%d cases, %d distinct names", len(f.Cases), len(got))
 	}
 
 	// Empty or absent iss is a missing required claim; any other wrong iss is

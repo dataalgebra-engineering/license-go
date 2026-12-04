@@ -48,9 +48,12 @@ catalog data. Details in
 
 ## Test vectors for non-Go clients
 `testdata/vectors/vectors.json` holds signed tokens and the expected result for
-each (`{warning, verify_at, jwks, cases[{name, token, sub, options{issuer, product}, expect, reason}]}`).
+each (`{warning, verify_at, jwks, cases[{name, token, sub, options{issuer, product}, expect, reason, ent_expect?}]}`).
 Verify every case at `verify_at` (inject it as your clock; the tokens are
 expired on the wall clock); `reason` is a Go error substring you may ignore.
+The `ent/…` cases (SPEC-013) also carry `ent_expect`, the expected result of
+decoding `ent` (`{ok, limits, features}` or `{ok: false, error: true}`); every
+one of them verifies, because `ent` is never an access decision.
 **Test vectors only — never trust this JWKS:** its keys are ephemeral, their
 private halves were never stored, and every kid starts with `test-`. Details in
 [`docs/integration.md`](docs/integration.md#test-vectors-for-non-go-clients-spec-012).
