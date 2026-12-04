@@ -11,8 +11,15 @@
 //     IssuerMismatchError (SPEC-012)
 //   - TICKET-066  Claims.Product, AudiencePrefix, ValidProduct and WithProduct
 //     (SPEC-012)
+//   - TICKET-090  Claims.Ent, Ent and Claims.Entitlements (SPEC-013); the
+//     Plan* constants are deprecated (plans are catalog data)
 //
 // The default Verifier is the pg-cdc legacy verifier: it requires
 // aud ∋ "burnside-saas" and ignores the product claim. New products must use
 // WithProduct.
+//
+// The ent claim (Claims.Entitlements) is customer-visible plan data, never an
+// access decision: Verify ignores it. An absent or malformed ent, or an absent
+// or empty member, means the client's built-in default for the token's plan;
+// never unlimited, never zero (SPEC-013 D12).
 package license

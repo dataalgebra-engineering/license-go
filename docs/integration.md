@@ -123,6 +123,61 @@ the option list makes `NewVerifier` return an error, even if a valid one follows
 Product isolation is a claim check under one signing key per environment, not a
 cryptographic boundary.
 
+## Plan entitlements: `ent` (SPEC-013)
+
+A token may carry an `ent` claim with the limits and features of its plan, copied
+by the issuer from its catalog:
+
+```json
+"ent": { "limits": { "max_slots": 3 }, "features": ["kafka"] }
+```
+
+The issuer omits empty members, so a plan with neither sends `"ent": {}`. Tokens
+issued before SPEC-013, and tokens whose plan the issuer's catalog does not know,
+carry no `ent`. Read it after `Verify` succeeds:
+
+```go
+claims, err := verifier.Verify(ctx, cachedToken)
+if err != nil { /* not licensed */ }
+
+ent, ok, err := claims.Entitlements()
+slots := defaultSlots(claims.Plan) // your built-in default for this plan
+if err == nil && ok {
+    if n, found := ent.Limits["max_slots"]; found {
+        slots = n
+    }
+}
+```
+
+**Default rule (D12).** Each of these means *your built-in default for the
+token's `plan`*. It never means unlimited and never means zero:
+
+- `ent` absent or `null` (`ok == false`, `err == nil`);
+- `Entitlements` returns an error (malformed `ent`);
+- a limit name absent from `Limits`, or `limits` absent or empty;
+- `features` absent or empty.
+
+So in v1 a plan cannot express "zero features": an empty list means the plan
+default. `ok` reports only whether the claim was present.
+
+**`ent` is never an access decision.** `Verify` never reads it and never fails
+because of it, so a malformed `ent` still verifies. `ent` is customer-visible.
+
+`Entitlements` returns an error when:
+
+- `ent` is not a JSON object (a string, array, number or boolean);
+- `limits` is present but is not an object of integers in 0..2^53−1: a negative,
+  fractional (`1.5`), exponent-form (`1e3`), out-of-range (≥ 2^53), string (`"3"`)
+  or `null` value, or `limits: null`;
+- `features` is present but is not an array of strings: an object, `null`, or an
+  element that is not a string.
+
+Unknown top-level keys in `ent` are ignored.
+
+The `Plan*` constants (`PlanStandard`, `PlanPro`, `PlanEnterprise`) are
+deprecated: plans are catalog data, and a token's `plan` is any string the
+issuer's catalog defines. Use `license.Plan("...")` where you need a literal.
+
 ## Test vectors for non-Go clients (SPEC-012)
 
 A verifier written in another language can prove it implements the issuer and
@@ -203,6 +258,7 @@ a refresh fails it keeps serving the cached key — but only up to `failOpenTTL`
 `alg=ES256` (rejects `none`/HS256 alg-confusion), `iss` (exact; default
 `license.Issuer`, or `WithIssuer`), `aud` (`burnside-saas` by default, pg-cdc
 legacy; `burnside:<p>` plus `product == p` under `WithProduct`), `exp` (60s
-default leeway), rejects future `iat`, and pins `sub` to your `customer_id`.
+default leeway), rejects future `iat`, and pins `sub` to your `customer_id`. It
+never checks `ent` (SPEC-013).
 
 See the workspace integration guide for the full refresh/online flow.
