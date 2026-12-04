@@ -315,6 +315,16 @@ func (g *gen) build() error {
 		{"limit-negative", `{"limits":{"max_slots":-1}}`, malformed},
 		{"limit-non-integer", `{"limits":{"max_slots":1.5}}`, malformed},
 		{"limit-2pow53", `{"limits":{"max_slots":9007199254740992}}`, malformed}, // one above the 2^53-1 cap
+		// Remaining edge cases (SPEC-013 TICKET-093, PO-approved).
+		{"limit-2pow53-minus-1", `{"limits":{"max_slots":9007199254740991}}`, // the accept boundary
+			ok(map[string]int64{"max_slots": 9007199254740991})},
+		{"limit-exponent", `{"limits":{"max_slots":1e3}}`, malformed},
+		{"limit-string", `{"limits":{"max_slots":"3"}}`, malformed},
+		{"limits-null", `{"limits":null}`, malformed},
+		{"features-null", `{"features":null}`, malformed},
+		{"features-null-element", `{"features":["a",null]}`, malformed},
+		{"not-object-array", `[]`, malformed},
+		{"not-object-string", `"x"`, malformed},
 	} {
 		c := g.claims(prodIss, pgcdcAud, pgcdc)
 		if e.ent != "" {
