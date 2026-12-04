@@ -174,6 +174,10 @@ because of it, so a malformed `ent` still verifies. `ent` is customer-visible.
 
 Unknown top-level keys in `ent` are ignored.
 
+The issuer side of this contract (which plans carry `ent`, what the key service
+puts in it, and the same D12 default rule) is in the key service's
+[licensing contract, `ent` section](https://github.com/dataalgebra-engineering/aws-marketplace-keys/blob/main/docs/licensing-contract.md#plan-entitlements-the-ent-claim-spec-013-license-go-v070).
+
 The `Plan*` constants (`PlanStandard`, `PlanPro`, `PlanEnterprise`) are
 deprecated: plans are catalog data, and a token's `plan` is any string the
 issuer's catalog defines. Use `license.Plan("...")` where you need a literal.
