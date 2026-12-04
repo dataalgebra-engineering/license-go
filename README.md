@@ -32,8 +32,19 @@ import `aws-sdk-go-v2`.
   audience check. A token with no `product` (issued before SPEC-012) is rejected
   under `WithProduct`. An invalid name (see `ValidProduct`:
   `^[a-z0-9][a-z0-9-]*$`, at most 64 characters) makes `NewVerifier` fail.
+- `Verify` never reads the `ent` claim and never fails because of it (SPEC-013).
 - JWKS fail-open is **bounded** (`WithFailOpenTTL`, default 24h since last
   successful fetch), then fails closed; tokens still fail closed at `exp`.
+
+## Plan entitlements: `ent` (SPEC-013)
+Tokens may carry an `ent` claim with the plan's `limits` and `features`.
+Read it with `claims.Entitlements()`, which returns `(Ent, ok, error)`. `ent` is
+customer-visible data, never an access decision. An absent `ent`
+(`ok == false`), an accessor error, or an absent or empty `limits` name or
+`features` member means **your built-in default for the token's `plan`; never
+unlimited, never zero** (D12). The `Plan*` constants are deprecated: plans are
+catalog data. Details in
+[`docs/integration.md`](docs/integration.md#plan-entitlements-ent-spec-013).
 
 ## Test vectors for non-Go clients
 `testdata/vectors/vectors.json` holds signed tokens and the expected result for

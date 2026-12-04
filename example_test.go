@@ -29,7 +29,7 @@ func Example_verify() {
 
 	now := time.Now()
 	claims := license.LicenseClaims{
-		Plan: license.PlanPro, Channel: license.ChannelAWS,
+		Plan: "pro", Channel: license.ChannelAWS,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer: license.Issuer, Subject: "cust_42",
 			Audience:  jwt.ClaimStrings{license.Audience},

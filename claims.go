@@ -1,6 +1,10 @@
 package license
 
-import "github.com/golang-jwt/jwt/v5"
+import (
+	"encoding/json"
+
+	"github.com/golang-jwt/jwt/v5"
+)
 
 const (
 	// Issuer is the production issuer and the Verifier default; immutable
@@ -37,8 +41,14 @@ const (
 type Plan string
 
 const (
-	PlanStandard   Plan = "standard"
-	PlanPro        Plan = "pro"
+	// Deprecated: plans are catalog data (SPEC-013); a token's plan is any
+	// string its issuer's catalog defines. Use Plan("standard") if needed.
+	PlanStandard Plan = "standard"
+	// Deprecated: plans are catalog data (SPEC-013); a token's plan is any
+	// string its issuer's catalog defines. Use Plan("pro") if needed.
+	PlanPro Plan = "pro"
+	// Deprecated: plans are catalog data (SPEC-013); a token's plan is any
+	// string its issuer's catalog defines. Use Plan("enterprise") if needed.
 	PlanEnterprise Plan = "enterprise"
 )
 
@@ -57,6 +67,12 @@ type Claims struct {
 	// Tokens issued before SPEC-012 carry none. The default Verifier ignores
 	// it; WithProduct requires it.
 	Product string `json:"product,omitempty"`
+
+	// Ent is the raw ent claim (SPEC-013): the plan's limits and features.
+	// Read it with Entitlements, which applies the SPEC-013 D12 default rule
+	// (see Ent). Tokens issued before SPEC-013 carry none. Verify never reads
+	// it and never fails because of it.
+	Ent json.RawMessage `json:"ent,omitempty"`
 
 	jwt.RegisteredClaims
 }

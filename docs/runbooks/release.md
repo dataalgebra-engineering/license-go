@@ -46,6 +46,17 @@ directly, decide on making the repo public or vendoring.
 
 ## Release notes
 
+### Unreleased (planned v0.7.0, SPEC-013)
+Additive only (`apidiff` v0.6.0 → this branch: `Claims.Ent`, `Claims.Entitlements`, `Ent` added; no incompatible
+changes). `Verify` is unchanged and never reads `ent`.
+
+- `Claims.Ent json.RawMessage` (`json:"ent,omitempty"`) and `Ent{Limits map[string]int64; Features []string}`.
+- `Claims.Entitlements() (Ent, bool, error)`: `ok = false` for absent or `null`; an error for a non-object `ent`,
+  `limits` that is not an object of integers in 0..2^53−1, or `features` that is not an array of strings; unknown
+  top-level keys ignored. Absent, error, or an absent or empty member means the client's built-in default for the
+  token's `plan`; never unlimited, never zero (D12).
+- `PlanStandard`, `PlanPro`, `PlanEnterprise` are deprecated (plans are catalog data); nothing removed.
+
 ### v0.6.0 (SPEC-012)
 Additive only (`apidiff` v0.5.0 → v0.6.0: additions, no incompatible changes). **The default Verifier is
 unchanged**: it pins `iss = Issuer` (prod), requires `aud ∋ burnside-saas` and ignores `product`, so deployed

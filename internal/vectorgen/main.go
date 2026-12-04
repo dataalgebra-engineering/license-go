@@ -147,7 +147,7 @@ func (g *gen) claims(iss string, aud []string, product string) jwt.MapClaims {
 	g.jti++
 	c := jwt.MapClaims{
 		"iss": iss, "sub": sub, "aud": aud,
-		"plan": string(license.PlanPro), "channel": string(license.ChannelAWS),
+		"plan": "pro", "channel": string(license.ChannelAWS),
 		"jti": fmt.Sprintf("jti_test_%03d", g.jti),
 		"iat": g.verifyAt.Add(-time.Minute).Unix(),
 		"exp": g.verifyAt.Add(ttl).Unix(),
