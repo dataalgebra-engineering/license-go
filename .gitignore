@@ -1,3 +1,5 @@
 /dist/
 *.out
 coverage.txt
+# stray build output of `go build ./examples/consumer` (committed by mistake in 3b3d7b3)
+/consumer
