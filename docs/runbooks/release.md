@@ -40,3 +40,24 @@ directly, decide on making the repo public or vendoring.
 | v0.1.0 / v0.1.1 | SPEC-001 era (old `burnsideproject` path; +PlanEnterprise at v0.1.1) |
 | v0.2.0 | SPEC-002: bounded JWKS fail-open (old path) |
 | v0.3.0 | SPEC-003: module renamed to `dataalgebra-engineering` (first tag at new path) |
+| v0.4.0 | SPEC-006: shared wire DTOs + constants (`wire.go`) |
+| v0.5.0 | TICKET-062: `LicenseClaims` → `Claims` (deprecated alias kept) |
+| v0.6.0 | SPEC-012: issuer per environment + product claim (additive; see release notes below) |
+
+## Release notes
+
+### v0.6.0 (SPEC-012)
+Additive only (`apidiff` v0.5.0 → v0.6.0: additions, no incompatible changes). **The default Verifier is
+unchanged**: it pins `iss = Issuer` (prod), requires `aud ∋ burnside-saas` and ignores `product`, so deployed
+clients need no change.
+
+- `WithIssuer(string)`: pin a non-prod issuer (staging, self-hosted). Empty or whitespace-padded values make
+  `NewVerifier` fail wherever they appear in the option list (golang-jwt skips the check on `""`).
+- `IssuerMismatchError{Expected, Got}`: returned (wrapped) on an issuer mismatch, after the signature verified;
+  `errors.Is(err, jwt.ErrTokenInvalidIssuer)` holds. An empty or absent `iss` is rejected as
+  `jwt.ErrTokenRequiredClaimMissing`.
+- `Claims.Product`, `AudiencePrefix` (`"burnside:"`), `ValidProduct`, `WithProduct(p)`: accept only tokens with
+  `aud ∋ burnside:<p>` and `product == p`. The default Verifier is the pg-cdc legacy verifier; new products must use
+  `WithProduct`.
+- Test vectors for non-Go clients in `testdata/vectors/vectors.json` (ephemeral `test-` keys, fixed `verify_at`).
+- ADR-0002 (token issuer per environment) mirrors the delivery workspace's ADR-0001.

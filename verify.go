@@ -36,10 +36,10 @@ type Verifier struct {
 	expectedSub string
 	leeway      time.Duration
 	issuer      string
-	product     string           // "" = default (pg-cdc legacy) Verifier
-	audience    string           // expected aud value handed to the parser; never ""
-	optErr      error            // first invalid option value; sticky so a later option cannot mask it
-	now         func() time.Time // test-only clock (withClock); nil = time.Now
+	product     string // "" = default (pg-cdc legacy) Verifier
+	audience    string // expected aud value handed to the parser; never ""
+	optErr      error  // first invalid option value; sticky so a later option cannot mask it
+	clock       *clock // test-only clock (withClock); nil = time.Now. A pointer keeps Verifier comparable.
 	parser      *jwt.Parser
 }
 
@@ -54,7 +54,13 @@ func WithVerifyLeeway(d time.Duration) VerifierOption { return func(v *Verifier)
 // committed test vectors at their verify_at time. An exported time override
 // would be an "accept expired tokens" switch for any importer (SPEC-012 SR-4,
 // SR-5), so none exists.
-func withClock(now func() time.Time) VerifierOption { return func(v *Verifier) { v.now = now } }
+func withClock(now func() time.Time) VerifierOption {
+	return func(v *Verifier) { v.clock = &clock{now: now} }
+}
+
+// clock holds the time source. Verifier stores a *clock, not a func, so Verifier
+// stays comparable as it was in v0.5.0 (apidiff, SPEC-012 TICKET-068).
+type clock struct{ now func() time.Time }
 
 // WithIssuer pins the expected iss claim to issuer instead of the default,
 // Issuer (production). It is for staging and test clients and must be paired
@@ -146,8 +152,8 @@ func NewVerifier(keys keySource, expectedSub string, opts ...VerifierOption) (*V
 	if v.product != "" {
 		v.audience = AudiencePrefix + v.product
 	}
-	if v.now == nil {
-		v.now = time.Now
+	if v.clock == nil {
+		v.clock = &clock{now: time.Now}
 	}
 	v.parser = jwt.NewParser(
 		jwt.WithValidMethods([]string{"ES256"}),
@@ -155,7 +161,7 @@ func NewVerifier(keys keySource, expectedSub string, opts ...VerifierOption) (*V
 		jwt.WithAudience(v.audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithLeeway(v.leeway),
-		jwt.WithTimeFunc(v.now),
+		jwt.WithTimeFunc(v.clock.now),
 	)
 	return v, nil
 }
@@ -193,7 +199,7 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (*LicenseClai
 	}
 
 	// Reject implausibly future-dated tokens (iat) beyond the leeway window.
-	if iat := claims.IssuedAt; iat != nil && iat.Time.After(v.now().Add(v.leeway)) {
+	if iat := claims.IssuedAt; iat != nil && iat.Time.After(v.clock.now().Add(v.leeway)) {
 		return nil, errors.New("license: token issued in the future")
 	}
 
