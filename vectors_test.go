@@ -215,6 +215,15 @@ func TestVectors_Coverage(t *testing.T) {
 		"limit-negative":        "error",
 		"limit-non-integer":     "error",
 		"limit-2pow53":          "error",
+		// SPEC-013 TICKET-093: remaining edge cases.
+		"limit-2pow53-minus-1":  "ok",
+		"limit-exponent":        "error",
+		"limit-string":          "error",
+		"limits-null":           "error",
+		"features-null":         "error",
+		"features-null-element": "error",
+		"not-object-array":      "error",
+		"not-object-string":     "error",
 	}
 	entGot := map[string]bool{}
 	for _, c := range f.Cases {

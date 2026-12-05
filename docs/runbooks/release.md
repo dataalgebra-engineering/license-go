@@ -43,19 +43,28 @@ directly, decide on making the repo public or vendoring.
 | v0.4.0 | SPEC-006: shared wire DTOs + constants (`wire.go`) |
 | v0.5.0 | TICKET-062: `LicenseClaims` → `Claims` (deprecated alias kept) |
 | v0.6.0 | SPEC-012: issuer per environment + product claim (additive; see release notes below) |
+| v0.7.0 | SPEC-013: `ent` claim + `Claims.Entitlements()` accessor (additive; see release notes below) |
 
 ## Release notes
 
-### Unreleased (planned v0.7.0, SPEC-013)
-Additive only (`apidiff` v0.6.0 → this branch: `Claims.Ent`, `Claims.Entitlements`, `Ent` added; no incompatible
-changes). `Verify` is unchanged and never reads `ent`.
+### v0.7.0 (SPEC-013)
+Additive only (`apidiff` v0.6.0 → v0.7.0: `Claims.Ent`, `Claims.Entitlements`, `Ent` added; no incompatible
+changes). **`Verify` is unchanged** and never reads `ent`, so deployed clients need no change: the v0.6.0
+Verifier accepts every `ent/…` vector, malformed ones included (checked at release prep).
 
 - `Claims.Ent json.RawMessage` (`json:"ent,omitempty"`) and `Ent{Limits map[string]int64; Features []string}`.
 - `Claims.Entitlements() (Ent, bool, error)`: `ok = false` for absent or `null`; an error for a non-object `ent`,
   `limits` that is not an object of integers in 0..2^53−1, or `features` that is not an array of strings; unknown
   top-level keys ignored. Absent, error, or an absent or empty member means the client's built-in default for the
-  token's `plan`; never unlimited, never zero (D12).
+  token's `plan`; never unlimited, never zero (D12). Issuer side: the key service's `docs/licensing-contract.md`,
+  `ent` section (linked from `docs/integration.md`).
 - `PlanStandard`, `PlanPro`, `PlanEnterprise` are deprecated (plans are catalog data); nothing removed.
+- Test vectors: `ent/pg-cdc/…` cases with an optional, additive `ent_expect` (the accessor result), covering
+  present, absent, `null`, `{}`, unknown key, wrong types, `null` members and elements, negative, fractional,
+  exponent-form and string limits, and the 2^53−1 / 2^53 boundary. `verify_at` is unchanged; v0.6.0's
+  `vectorcheck` still accepts the file.
+- Housekeeping: removed a stray 8 MB `consumer` binary committed at the repo root in TICKET-008 (now in
+  `.gitignore`); `examples/consumer` is unchanged.
 
 ### v0.6.0 (SPEC-012)
 Additive only (`apidiff` v0.5.0 → v0.6.0: additions, no incompatible changes). **The default Verifier is
