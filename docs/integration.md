@@ -251,6 +251,15 @@ Format:
   with two `burnside:*` audiences (accepted only under `WithProduct` of its own
   `product`; on the default Verifier accepted iff `aud` contains `burnside-saas`),
   expired, and `alg=none`.
+- `cross-product/…` cases (SPEC-015 SR-08), with the test product
+  `burnside-test`: one token with `aud ["burnside:burnside-test"]` and
+  `product burnside-test` is rejected by `WithProduct("pg-cdc")` and by the
+  default Verifier and accepted only by `WithProduct("burnside-test")`; a pg-cdc
+  token is rejected by `WithProduct("burnside-test")`; a matching `aud` with
+  `product pg-cdc` is rejected (check `aud` **and** `product`); a staging-issuer
+  token is rejected by a prod-configured `WithProduct("burnside-test")` (no
+  `WithIssuer`); a token for another `sub` is rejected. See the
+  [product-client onboarding checklist](https://github.com/dataalgebra-engineering/aws-marketplace-keys/blob/main/docs/licensing-contract.md#product-client-onboarding-checklist).
 - `ent_expect` (optional, SPEC-013; present only on the `ent/…` cases): the
   expected result of decoding the verified token's `ent` claim (Go:
   `Claims.Entitlements()`, see [Plan entitlements](#plan-entitlements-ent-spec-013)).

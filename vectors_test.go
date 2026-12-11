@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -193,6 +194,10 @@ func TestVectors_Coverage(t *testing.T) {
 		"expiry/default/expired": vectors.Reject,
 		"alg/default/none":       vectors.Reject,
 	}
+	// SPEC-015 TICKET-137 (TP-03, SR-08): cross-product isolation.
+	for name, expect := range crossProductWant {
+		want[name] = expect
+	}
 	for _, set := range []string{"default", "staging", "pg-cdc", "staging+pg-cdc"} {
 		for _, v := range []string{"arbitrary-iss", "empty-iss", "absent-iss"} {
 			want["issuer/"+set+"/"+v] = vectors.Reject
@@ -289,6 +294,121 @@ func TestVectors_Coverage(t *testing.T) {
 			}
 		}
 	}
+}
+
+// crossProductWant is the SPEC-015 SR-08 cross-product case set (TP-03 items
+// 1-7) with each case's expected outcome and reason. "B token" is a
+// burnside-test token: aud ["burnside:burnside-test"], product burnside-test.
+var crossProductWant = map[string]string{
+	"cross-product/pg-cdc/burnside-test-token":                              vectors.Reject, // 1
+	"cross-product/default/burnside-test-token":                             vectors.Reject, // 2 (no fallback)
+	"cross-product/burnside-test/pg-cdc-token":                              vectors.Reject, // 3
+	"cross-product/burnside-test/accept":                                    vectors.Accept, // 4
+	"cross-product/burnside-test/mismatch-aud-burnside-test-product-pg-cdc": vectors.Reject, // 5
+	"cross-product/burnside-test/staging-token":                             vectors.Reject, // 6 (QA T-8)
+	"cross-product/burnside-test/foreign-sub":                               vectors.Reject, // 7 (QA T-8)
+}
+
+// TP-03 (SPEC-015 TICKET-137, SR-08): the cross-product cases carry the
+// tokens and Verifier options the spec states, so their expect values pin
+// product isolation rather than some unrelated failure. The B-token cases
+// 1, 2 and 4 share one token: the same token fails WithProduct("pg-cdc") and
+// the default Verifier and passes only WithProduct("burnside-test").
+func TestVectors_CrossProduct(t *testing.T) {
+	const bt = "burnside-test"
+	f, _ := loadVectors(t)
+	byName := map[string]vectors.Case{}
+	for _, c := range f.Cases {
+		byName[c.Name] = c
+	}
+	claimsOf := func(name string) (vectors.Case, jwt.MapClaims, string) {
+		t.Helper()
+		c, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing case %q", name)
+		}
+		mc := jwt.MapClaims{}
+		tok, _, err := jwt.NewParser().ParseUnverified(c.Token, mc)
+		if err != nil {
+			t.Fatalf("%s: decode: %v", name, err)
+		}
+		kid, _ := tok.Header["kid"].(string)
+		return c, mc, kid
+	}
+	aud := func(mc jwt.MapClaims) []string {
+		a, err := mc.GetAudience()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	isB := func(name string, mc jwt.MapClaims) {
+		t.Helper()
+		if a := aud(mc); len(a) != 1 || a[0] != AudiencePrefix+bt {
+			t.Errorf("%s: aud = %v, want [%s]", name, a, AudiencePrefix+bt)
+		}
+		if mc["product"] != bt {
+			t.Errorf("%s: product = %v, want %s", name, mc["product"], bt)
+		}
+	}
+	wantCase := func(c vectors.Case, issuer, product, reason string) {
+		t.Helper()
+		if c.Options.Issuer != issuer || c.Options.Product != product {
+			t.Errorf("%s: options = %+v, want issuer %q product %q", c.Name, c.Options, issuer, product)
+		}
+		if c.Reason != reason {
+			t.Errorf("%s: reason = %q, want %q", c.Name, c.Reason, reason)
+		}
+	}
+	rAud := jwt.ErrTokenInvalidAudience.Error()
+
+	// 1, 2, 4: one prod-issued B token, pinned to the case's sub.
+	accept, bClaims, bKid := claimsOf("cross-product/burnside-test/accept")
+	isB(accept.Name, bClaims)
+	if bClaims["iss"] != Issuer || bKid != prodKid || bClaims["sub"] != accept.Sub {
+		t.Errorf("B token: iss %v kid %q sub %v, want %s %s %s", bClaims["iss"], bKid, bClaims["sub"], Issuer, prodKid, accept.Sub)
+	}
+	wantCase(accept, "", bt, "")
+	for name, product := range map[string]string{
+		"cross-product/pg-cdc/burnside-test-token":  pgcdc,
+		"cross-product/default/burnside-test-token": "",
+	} {
+		c, _, _ := claimsOf(name)
+		if c.Token != accept.Token || c.Sub != accept.Sub {
+			t.Errorf("%s: not the accepted B token and sub", name)
+		}
+		wantCase(c, "", product, rAud)
+	}
+
+	// 3: a pg-cdc token under WithProduct("burnside-test").
+	c, mc, _ := claimsOf("cross-product/burnside-test/pg-cdc-token")
+	if mc["product"] != pgcdc || slices.Contains(aud(mc), AudiencePrefix+bt) {
+		t.Errorf("%s: product %v aud %v, want a pg-cdc token", c.Name, mc["product"], aud(mc))
+	}
+	wantCase(c, "", bt, rAud)
+
+	// 5: aud matches, product does not (non-Go rule: aud and product).
+	c, mc, _ = claimsOf("cross-product/burnside-test/mismatch-aud-burnside-test-product-pg-cdc")
+	if a := aud(mc); len(a) != 1 || a[0] != AudiencePrefix+bt || mc["product"] != pgcdc {
+		t.Errorf("%s: aud %v product %v", c.Name, a, mc["product"])
+	}
+	wantCase(c, "", bt, "does not match expected product")
+
+	// 6: a staging B token under a prod-configured Verifier (no WithIssuer).
+	c, mc, kid := claimsOf("cross-product/burnside-test/staging-token")
+	isB(c.Name, mc)
+	if mc["iss"] != stagingIss || kid != stagingKid {
+		t.Errorf("%s: iss %v kid %q, want %s %s", c.Name, mc["iss"], kid, stagingIss, stagingKid)
+	}
+	wantCase(c, "", bt, jwt.ErrTokenInvalidIssuer.Error())
+
+	// 7: a prod B token for another org.
+	c, mc, _ = claimsOf("cross-product/burnside-test/foreign-sub")
+	isB(c.Name, mc)
+	if sub, _ := mc["sub"].(string); sub == c.Sub || !strings.HasPrefix(sub, vectors.SubPrefix) || mc["iss"] != Issuer {
+		t.Errorf("%s: token sub %q iss %v, case sub %q", c.Name, sub, mc["iss"], c.Sub)
+	}
+	wantCase(c, "", bt, "does not match pinned customer_id")
 }
 
 // TP-12: no key material and test-only identities in the committed file.

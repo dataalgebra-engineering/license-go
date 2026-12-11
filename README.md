@@ -36,6 +36,15 @@ import `aws-sdk-go-v2`.
 - JWKS fail-open is **bounded** (`WithFailOpenTTL`, default 24h since last
   successful fetch), then fails closed; tokens still fail closed at `exp`.
 
+## Building a product client (SPEC-015)
+Every product client follows the key service's
+[product-client onboarding checklist](https://github.com/dataalgebra-engineering/aws-marketplace-keys/blob/main/docs/licensing-contract.md#product-client-onboarding-checklist)
+(SR-08). In short: verify with `WithProduct(<p>)` only, with **no fallback** to
+the default Verifier; release builds use the prod issuer default and prod JWKS
+(no `WithIssuer`); pin `sub` to your org id; send `{"product":"<p>"}` on every
+`/token` call. The `cross-product/…` vectors pin this isolation with the test
+product `burnside-test`.
+
 ## Plan entitlements: `ent` (SPEC-013)
 Tokens may carry an `ent` claim with the plan's `limits` and `features`.
 Read it with `claims.Entitlements()`, which returns `(Ent, ok, error)`. `ent` is
