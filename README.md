@@ -58,6 +58,16 @@ one of them verifies, because `ent` is never an access decision.
 private halves were never stored, and every kid starts with `test-`. Details in
 [`docs/integration.md`](docs/integration.md#test-vectors-for-non-go-clients-spec-012).
 
+## `/token` request body (SPEC-015)
+`license.TokenRequest` is the optional `POST /token` body, `{"product": "<name>"}`.
+An empty `Product` means **pg-cdc**: `TokenRequest{}` encodes to `{}`, and no body,
+`{}`, `null` and `{"product":""}` are all pg-cdc requests, so a new product must
+always send its own name. `testdata/vectors/token_request.json` pins how the key
+service parses the body (SR-09). Each case is a body (`body`, or base64 `body_b64`)
+and either `{"status": "bad_request"}` (400) or `{"product": "<name or empty>"}`. Body rules:
+the key service's `docs/licensing-contract.md`. Details in
+[`docs/integration.md`](docs/integration.md#token-request-body-and-vectors-spec-015).
+
 ## Docs
 - [`docs/integration.md`](docs/integration.md) — consumer integration guide.
 - [`docs/runbooks/release.md`](docs/runbooks/release.md) — cutting a new version.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -393,5 +394,196 @@ func TestVectors_WallClock(t *testing.T) {
 				t.Fatalf("want %v, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// SPEC-015 TICKET-136 (TP-02, SR-09): the /token request-body vectors. The
+// file pins the server's parsing (spec §1 step 1); license-go has no parser.
+// These tests check the file's schema, its exact case set and the TokenRequest
+// round trip. Never edit an expectation to match a server: the reviewed file
+// wins.
+
+const tokenRequestFile = "testdata/vectors/token_request.json"
+
+// badRequest is the expect.status value of a 400 case.
+const badRequest = "bad_request"
+
+type tokenRequestFileT struct {
+	Description  string             `json:"description"`
+	MaxBodyBytes int                `json:"max_body_bytes"`
+	Cases        []tokenRequestCase `json:"cases"`
+}
+
+// tokenRequestCase is one vector: the decoded request body is Body, or
+// BodyB64 base64-decoded (exactly one is present); Expect is
+// {"status":"bad_request"} or {"product":"<name or empty>"}.
+type tokenRequestCase struct {
+	Name    string  `json:"name"`
+	Body    *string `json:"body"`
+	BodyB64 *string `json:"body_b64"`
+	Expect  struct {
+		Status  *string `json:"status"`
+		Product *string `json:"product"`
+	} `json:"expect"`
+}
+
+// decoded returns the case's request body bytes.
+func (c tokenRequestCase) decoded() ([]byte, error) {
+	switch {
+	case c.Body != nil && c.BodyB64 != nil:
+		return nil, errors.New("both body and body_b64")
+	case c.Body != nil:
+		return []byte(*c.Body), nil
+	case c.BodyB64 != nil:
+		return base64.StdEncoding.Strict().DecodeString(*c.BodyB64)
+	}
+	return nil, errors.New("neither body nor body_b64")
+}
+
+func loadTokenRequestVectors(t *testing.T) tokenRequestFileT {
+	t.Helper()
+	raw, err := os.ReadFile(tokenRequestFile)
+	if err != nil {
+		t.Fatalf("read request vectors: %v", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var f tokenRequestFileT
+	if err := dec.Decode(&f); err != nil {
+		t.Fatalf("decode request vectors: %v", err)
+	}
+	return f
+}
+
+// wantTokenRequestCases is the exact SR-09 case set: name -> the expected
+// product, or badRequest for a 400.
+var wantTokenRequestCases = func() map[string]string {
+	long64 := strings.Repeat("a", 64)
+	m := map[string]string{
+		// No product (pg-cdc).
+		"empty/no-body":              "",
+		"empty/whitespace":           "",
+		"empty/empty-object":         "",
+		"empty/null":                 "",
+		"empty/product-empty-string": "",
+		"empty/product-null":         "",
+		"empty/unknown-key-only":     "",
+		// A valid name; catalog membership is never checked here.
+		"valid/pg-cdc":                      "pg-cdc",
+		"valid/burnside-test":               "burnside-test",
+		"valid/not-in-catalog":              "kafka-sink",
+		"valid/unknown-key-ignored":         "burnside-test",
+		"valid/nested-case-variant-ignored": "pg-cdc",
+		"valid/surrounding-whitespace":      "pg-cdc",
+		"valid/escaped-key":                 "pg-cdc",
+		"valid/escaped-value":               "pg-cdc",
+		"valid/max-length-64":               long64,
+		// Size, after decoding.
+		"size/1024-valid":      "pg-cdc",
+		"size/1025-oversize":   badRequest,
+		"size/1025-whitespace": badRequest,
+	}
+	for _, n := range []string{
+		"invalid-name/upper-case", "invalid-name/hash", "invalid-name/leading-hyphen", "invalid-name/colon",
+		"invalid-name/space", "invalid-name/too-long-65", "invalid-name/invalid-utf8",
+		"non-string/number", "non-string/true", "non-string/object", "non-string/array",
+		"non-object/array", "non-object/string", "non-object/number", "non-object/true",
+		"non-object/array-of-object", "non-object/binary", "non-object/utf8-bom",
+		"malformed/unterminated", "malformed/trailing-comma", "malformed/ignored-key-bad-value",
+		"trailing/two-objects", "trailing/garbage", "trailing/after-product", "trailing/null-then-object",
+		"duplicate/same-value", "duplicate/different-value", "duplicate/null-then-value",
+		"case-variant/title", "case-variant/upper", "case-variant/with-product-after",
+		"case-variant/with-product-before", "case-variant/null-value",
+	} {
+		m[n] = badRequest
+	}
+	return m
+}()
+
+// TP-02: every case is well formed, the case-name set is exactly the SR-09
+// list with its expected outcomes, and the 1024/1025-byte pair is exact.
+func TestTokenRequestVectors_Schema(t *testing.T) {
+	f := loadTokenRequestVectors(t)
+	if f.MaxBodyBytes != 1024 {
+		t.Errorf("max_body_bytes = %d, want 1024", f.MaxBodyBytes)
+	}
+	if f.Description == "" {
+		t.Error("description missing")
+	}
+	got := map[string]string{}
+	for _, c := range f.Cases {
+		if _, dup := got[c.Name]; dup {
+			t.Errorf("case %q: duplicate name", c.Name)
+		}
+		body, err := c.decoded()
+		if err != nil {
+			t.Errorf("case %q: body: %v", c.Name, err)
+			continue
+		}
+		var outcome string
+		switch e := c.Expect; {
+		case (e.Status == nil) == (e.Product == nil):
+			t.Errorf("case %q: expect must have exactly one of status and product", c.Name)
+			continue
+		case e.Status != nil:
+			if *e.Status != badRequest {
+				t.Errorf("case %q: expect.status = %q, want %q", c.Name, *e.Status, badRequest)
+			}
+			outcome = badRequest
+		default:
+			if p := *e.Product; p != "" && !ValidProduct(p) {
+				t.Errorf("case %q: expect.product %q fails ValidProduct", c.Name, p)
+			}
+			if len(body) > f.MaxBodyBytes {
+				t.Errorf("case %q: %d-byte body cannot be accepted (max %d)", c.Name, len(body), f.MaxBodyBytes)
+			}
+			outcome = *e.Product
+		}
+		got[c.Name] = outcome
+		switch {
+		case strings.HasPrefix(c.Name, "size/1024-") && len(body) != 1024,
+			strings.HasPrefix(c.Name, "size/1025-") && len(body) != 1025:
+			t.Errorf("case %q: decoded body is %d bytes", c.Name, len(body))
+		}
+	}
+	for name, want := range wantTokenRequestCases {
+		if g, ok := got[name]; !ok {
+			t.Errorf("missing case %q", name)
+		} else if g != want {
+			t.Errorf("case %q: expect = %q, want %q", name, g, want)
+		}
+	}
+	for name := range got {
+		if _, ok := wantTokenRequestCases[name]; !ok {
+			t.Errorf("unexpected case %q", name)
+		}
+	}
+}
+
+// TP-02: for every accepted case, a client's TokenRequest for that product
+// encodes to a body that decodes to the same product ({} for no product).
+func TestTokenRequestVectors_RoundTrip(t *testing.T) {
+	f := loadTokenRequestVectors(t)
+	n := 0
+	for _, c := range f.Cases {
+		if c.Expect.Product == nil {
+			continue
+		}
+		n++
+		p := *c.Expect.Product
+		b, err := json.Marshal(TokenRequest{Product: p})
+		if err != nil {
+			t.Fatalf("case %q: marshal: %v", c.Name, err)
+		}
+		var back TokenRequest
+		if err := json.Unmarshal(b, &back); err != nil || back.Product != p {
+			t.Errorf("case %q: %s decodes to %q (err %v), want %q", c.Name, b, back.Product, err, p)
+		}
+		if p == "" && string(b) != `{}` {
+			t.Errorf("case %q: no-product request encodes to %s, want {}", c.Name, b)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no accepted cases")
 	}
 }

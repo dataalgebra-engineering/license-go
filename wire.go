@@ -23,6 +23,25 @@ const (
 	EnrollStatusAlreadyEnrolled = "already_enrolled"
 )
 
+// TokenRequest is the optional PathToken request body, {"product": "<name>"}
+// (SPEC-013 contract, SPEC-015 SR-09). It selects which of the key's org
+// entitlements to authorize; the token's product, plan, channel and ent still
+// come from the authorized record, never from the request.
+//
+// An empty Product means pg-cdc: no body, an empty or whitespace-only body,
+// {}, null, {"product":""} and {"product":null} are all pg-cdc requests. A new
+// product must always send its own name.
+//
+// The server never unmarshals the body into this struct; it runs a raw-key
+// scan that rejects, with 400 bad_request, a body over 1024 bytes, a non-object,
+// trailing data, a duplicate or case-variant "product" key, a non-string
+// product, and a non-empty product that fails ValidProduct. The body rules are
+// in the key service's docs/licensing-contract.md and are pinned by
+// testdata/vectors/token_request.json.
+type TokenRequest struct {
+	Product string `json:"product,omitempty"`
+}
+
 // TokenResponse is the PathToken success body: a freshly-issued license JWT.
 type TokenResponse struct {
 	Token     string `json:"token"`
