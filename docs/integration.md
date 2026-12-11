@@ -275,6 +275,62 @@ without `test-`, a thumbprint-shaped kid, a non-public JWKS member, a
 subject without `cust_test_`, or an `ent_expect` that the Go accessor does not
 produce) and gitleaks on every PR.
 
+## `/token` request body and vectors (SPEC-015)
+
+`POST /token` keeps the Bearer key and takes an optional JSON body,
+`license.TokenRequest`:
+
+```json
+{ "product": "burnside-test" }
+```
+
+The product only selects which of the key's org entitlements is authorized; the
+token's `product`, `plan`, `channel` and `ent` always come from that record. An
+**empty product means pg-cdc**: `TokenRequest{}` encodes to `{}`. No body, an
+empty or whitespace-only body, `{}`, `null`, `{"product":""}` and
+`{"product":null}` are all pg-cdc requests. A new product must send its name on
+every call. A product client that forgets it gets a pg-cdc request, never a
+token for its own product.
+
+The key service never unmarshals the body into a struct. It runs a raw-key scan
+(`json.Decoder.Token()`) on at most 1024 decoded bytes and answers 400
+`bad_request` for a larger body, a non-object, trailing data, a duplicate or
+case-variant `product` key (`Product`, `PRODUCT`), a non-string `product`, or a
+non-empty `product` failing `ValidProduct`. Other keys are ignored. A valid name
+that is not in the catalog is **not** a 400. The full algorithm is in the key
+service's
+[licensing contract](https://github.com/dataalgebra-engineering/aws-marketplace-keys/blob/main/docs/licensing-contract.md).
+
+`testdata/vectors/token_request.json` pins that behaviour for the key service and
+for any other server or client:
+
+```json
+{
+  "description": "...",
+  "max_body_bytes": 1024,
+  "cases": [
+    { "name": "empty/null", "body": "null", "expect": { "product": "" } },
+    { "name": "valid/burnside-test", "body": "{\"product\":\"burnside-test\"}", "expect": { "product": "burnside-test" } },
+    { "name": "case-variant/title", "body": "{\"Product\":\"pg-cdc\"}", "expect": { "status": "bad_request" } },
+    { "name": "size/1025-oversize", "body_b64": "eyJwcm9k...", "expect": { "status": "bad_request" } }
+  ]
+}
+```
+
+- Each case has exactly one of `body` (the raw body) or `body_b64` (standard
+  base64, used for non-text and oversize bodies). Feed the decoded bytes to the
+  parser.
+- `expect` is `{"status": "bad_request"}` (400, before any key or store work) or
+  `{"product": "<name>"}`, where `""` means no product (pg-cdc).
+- Case groups: `empty/…`, `valid/…` (including an unknown key, a nested
+  `Product` at depth 2, JSON escapes, a 64-character name and a name not in any
+  catalog), `size/…` (exactly 1024 bytes accepted, 1025 rejected even if all
+  whitespace), `invalid-name/…`, `non-string/…`, `non-object/…`, `malformed/…`,
+  `trailing/…`, `duplicate/…` and `case-variant/…`.
+- The file is hand-reviewed, not generated. If a server disagrees with it, fix
+  the server, not the file. `go test` checks the exact case set and the
+  `TokenRequest` round trip.
+
 ## JWKS caching & fail-open (v0.2.0+)
 
 The `JWKSClient` serves a fresh cached key, refreshes on an unknown `kid` or when

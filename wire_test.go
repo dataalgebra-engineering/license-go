@@ -15,6 +15,19 @@ func TestWire_TokenResponseJSON(t *testing.T) {
 	}
 }
 
+// SPEC-015 TICKET-136 (TP-01): the zero value is {} (no product, pg-cdc) and
+// the field name is "product".
+func TestWire_TokenRequestJSON(t *testing.T) {
+	b, err := json.Marshal(TokenRequest{})
+	if err != nil || string(b) != `{}` {
+		t.Errorf("TokenRequest{} JSON = %s (err %v), want {}", b, err)
+	}
+	b, err = json.Marshal(TokenRequest{Product: "pg-cdc"})
+	if err != nil || string(b) != `{"product":"pg-cdc"}` {
+		t.Errorf("TokenRequest{pg-cdc} JSON = %s (err %v), want {\"product\":\"pg-cdc\"}", b, err)
+	}
+}
+
 func TestWire_SelfEnrollJSON(t *testing.T) {
 	var req SelfEnrollRequest
 	if err := json.Unmarshal([]byte(`{"register_usage_signature":"sig"}`), &req); err != nil || req.RegisterUsageSignature != "sig" {
