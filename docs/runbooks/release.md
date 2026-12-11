@@ -44,8 +44,31 @@ directly, decide on making the repo public or vendoring.
 | v0.5.0 | TICKET-062: `LicenseClaims` → `Claims` (deprecated alias kept) |
 | v0.6.0 | SPEC-012: issuer per environment + product claim (additive; see release notes below) |
 | v0.7.0 | SPEC-013: `ent` claim + `Claims.Entitlements()` accessor (additive; see release notes below) |
+| v0.8.0 | SPEC-015: `TokenRequest` (`/token` body) + request and cross-product vectors (additive; see release notes below) |
 
 ## Release notes
+
+### v0.8.0 (SPEC-015)
+Additive only (`apidiff` v0.7.0 → v0.8.0: `TokenRequest` added; no incompatible changes). **`Verify` and the default
+Verifier are unchanged**, so deployed clients (pg-cdc, which sends no `/token` body and uses the default Verifier)
+need no change.
+
+- ``TokenRequest{Product string `json:"product,omitempty"`}``: the optional `/token` request body. No body, an empty
+  body, `{}`, a body that is exactly `null`, or an empty/`null` `product` means pg-cdc. The parsing rules (exact
+  `product` key, no duplicates or case variants, string or `null` value, no trailing data, 1024-byte cap, otherwise
+  400) are the key service's `docs/licensing-contract.md`, "`/token` request body" section.
+- Test vectors:
+  - `testdata/vectors/token_request.json` (new): 52 request-body cases (`bad_request` or the resolved product),
+    pinning those rules for every client implementation.
+  - `vectors.json`: 7 `cross-product/…` cases with the staging-only test product `burnside-test`: a `burnside-test`
+    token is refused by `WithProduct("pg-cdc")` and by the default Verifier; a pg-cdc token, an aud/product
+    mismatch, a staging-issuer token and a foreign-`sub` token are refused by `WithProduct("burnside-test")`; the
+    correct token is accepted. Regenerated with `-verify-at 1796338491` (`verify_at` unchanged; fresh ephemeral
+    `test-` keys; every existing case keeps its name, options, expectation and claims). The v0.7.0 Verifier passes
+    all 67 cases.
+- A new product client must follow the key service's product-client onboarding checklist
+  (`docs/licensing-contract.md#product-client-onboarding-checklist`, linked from the README and the `Verifier`
+  doc): `WithProduct(<p>)` only, no fallback to the default Verifier, no `WithIssuer` in release builds.
 
 ### v0.7.0 (SPEC-013)
 Additive only (`apidiff` v0.6.0 → v0.7.0: `Claims.Ent`, `Claims.Entitlements`, `Ent` added; no incompatible
