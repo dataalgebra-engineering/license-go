@@ -31,6 +31,13 @@ type keySource interface {
 // The default Verifier (no WithProduct) is the pg-cdc legacy verifier: it
 // accepts aud ∋ "burnside-saas" and ignores the product claim. New products
 // must use WithProduct (SPEC-012 SR-7).
+//
+// Building a product client: follow the key service's product-client
+// onboarding checklist (SPEC-015 SR-08),
+// https://github.com/dataalgebra-engineering/aws-marketplace-keys/blob/main/docs/licensing-contract.md#product-client-onboarding-checklist.
+// A product client verifies with WithProduct(<p>) only, with no fallback to
+// the default Verifier: a token that fails WithProduct(<p>) is refused, never
+// retried under the default Verifier.
 type Verifier struct {
 	keys        keySource
 	expectedSub string

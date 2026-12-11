@@ -40,8 +40,11 @@ const (
 	prodIss    = license.Issuer
 	stagingIss = "https://license-staging.burnsideproject.ai"
 
-	pgcdc     = "pg-cdc"
-	kafkaSink = "kafka-sink"
+	pgcdc        = "pg-cdc"
+	kafkaSink    = "kafka-sink"
+	burnsideTest = "burnside-test" // the test product (SPEC-015 D8 Q5)
+
+	foreignSub = vectors.SubPrefix + "foreign" // another org's subject (SPEC-015 SR-08)
 
 	ttl = 72 * time.Hour // realistic token TTL: accept cases expire after verify_at
 )
@@ -54,10 +57,12 @@ var (
 	rExpired   = jwt.ErrTokenExpired.Error()
 	rProduct   = "does not match expected product"
 	rAlgNone   = "signing method none is invalid"
+	rSub       = "does not match pinned customer_id"
 	pgcdcAud   = []string{license.Audience, license.AudiencePrefix + pgcdc}
 	kafkaAud   = []string{license.AudiencePrefix + kafkaSink}
 	twoAud     = []string{license.AudiencePrefix + pgcdc, license.AudiencePrefix + kafkaSink}
 	twoAudSaas = []string{license.Audience, license.AudiencePrefix + pgcdc, license.AudiencePrefix + kafkaSink}
+	btAud      = []string{license.AudiencePrefix + burnsideTest}
 )
 
 type signer struct {
@@ -338,6 +343,30 @@ func (g *gen) build() error {
 		g.addToken(name, tok, pg, "")
 		g.cases[len(g.cases)-1].EntExpect = e.expect
 	}
+
+	// Cross-product isolation (SPEC-015 TICKET-137, SR-08, TP-03). burnside-test
+	// is the test product (D8 Q5). Appended last so the claims of every earlier
+	// case, jti included, are unchanged. One B token is verified under three
+	// option sets: it fails WithProduct("pg-cdc") and the default Verifier
+	// (there is no fallback) and passes only WithProduct("burnside-test").
+	bt := vectors.Options{Product: burnsideTest}
+	b, err := g.sign(g.prod, g.claims(prodIss, btAud, burnsideTest))
+	if err != nil {
+		return err
+	}
+	g.addToken("cross-product/pg-cdc/burnside-test-token", b, pg, rAud)
+	g.addToken("cross-product/default/burnside-test-token", b, def, rAud)
+	g.addToken("cross-product/burnside-test/accept", b, bt, "")
+	add("cross-product/burnside-test/pg-cdc-token", g.prod, g.claims(prodIss, pgcdcAud, pgcdc), bt, rAud)
+	// Matching aud, other product: non-Go clients check aud and product.
+	add("cross-product/burnside-test/mismatch-aud-burnside-test-product-pg-cdc", g.prod,
+		g.claims(prodIss, btAud, pgcdc), bt, rProduct)
+	// QA T-8: a staging B token under a prod-configured Verifier (no WithIssuer).
+	add("cross-product/burnside-test/staging-token", g.staging, g.claims(stagingIss, btAud, burnsideTest), bt, rIss)
+	// QA T-8: a B token for another org; the Verifier is pinned to sub.
+	foreign := g.claims(prodIss, btAud, burnsideTest)
+	foreign["sub"] = foreignSub
+	add("cross-product/burnside-test/foreign-sub", g.prod, foreign, bt, rSub)
 
 	if len(errs) > 0 {
 		return errs[0]
