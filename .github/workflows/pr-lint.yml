@@ -26,7 +26,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SKIP_TICKET" = "true" ]; then echo "::notice::skip-ticket label present — skipping reference check"; exit 0; fi
-          if printf '%s\n%s' "$PR_TITLE" "$PR_BODY" | grep -qE '(TICKET-[0-9]+|SPEC-[0-9]+)'; then
+          # Match in bash, with no pipe and no external program: `printf | grep -q` under
+          # pipefail fails a referencing PR whose body overflows the pipe buffer (grep -q
+          # exits at the first match, printf gets SIGPIPE, the pipeline returns 141), and
+          # an exec'd grep cannot start once the body passes the 128 KB argument limit.
+          if [[ "$PR_TITLE"$'\n'"$PR_BODY" =~ (TICKET-[0-9]+|SPEC-[0-9]+) ]]; then
             echo "OK: references a TICKET/SPEC"
           else
             echo "::error::PR must reference a TICKET-NNN or SPEC-NNN (in title or body), or carry the 'skip-ticket' label"; exit 1
